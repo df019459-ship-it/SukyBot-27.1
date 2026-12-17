@@ -2,7 +2,6 @@
 require("dotenv").config();
 
 const pino = require("pino");
-const qrcode = require("qrcode-terminal");
 const yts = require("yt-search");
 
 let makeWASocket;
@@ -68,7 +67,7 @@ async function start() {
   fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
   jidNormalizedUser = baileys.jidNormalizedUser;
 
-  // Carrega a sessão somente uma vez
+  // Carrega a sessão
   const { state, saveCreds } =
     await useMultiFileAuthState("./auth_info");
 
@@ -90,12 +89,31 @@ async function start() {
 
   sock.ev.on("creds.update", saveCreds);
 
-  sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
-    if (qr) {
-      console.log("Escaneie o QR pelo WhatsApp > Aparelhos conectados:");
-      qrcode.generate(qr, { small: true });
-    }
+  // PAREAMENTO POR CÓDIGO
+  if (!state.creds.registered) {
+    const phoneNumber = (process.env.PHONE_NUMBER || "").replace(/\D/g, "");
 
+    if (!phoneNumber) {
+      console.error("Configure PHONE_NUMBER nas variáveis da Discloud.");
+    } else {
+      try {
+        console.log("Solicitando código de pareamento...");
+
+        const code = await sock.requestPairingCode(phoneNumber);
+
+        console.log("================================");
+        console.log("CÓDIGO DE PAREAMENTO:", code);
+        console.log("================================");
+        console.log("Abra o WhatsApp > Aparelhos conectados > Conectar com número de telefone.");
+      } catch (error) {
+        console.error("Erro ao gerar código de pareamento:", error.message);
+      }
+    }
+  } else {
+    console.log("Sessão já registrada. Tentando conectar...");
+  }
+
+  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
     if (connection === "open") {
       console.log(`${BOT_NAME} conectado.`);
     }
