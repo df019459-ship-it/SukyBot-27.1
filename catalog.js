@@ -11,7 +11,7 @@ const menus = {
   menusuporte: ["🆘 SUPORTE", ["/suporte","/ajuda","/reportarproblema","/dono"]]
 };
 function mainMenu() {
- return `╭━━〔 🤖 SUKY-BOT V27.02 〕━━╮
+ return `╭━━〔 🤖 SUKY-BOT V27.01〕━━╮
 ┃ 👑 Dono: configurável
 ┃ 🟢 Status: Online
 ┃ Prefixo: /
