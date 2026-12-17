@@ -45,6 +45,51 @@ if (!phoneNumber) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jidNumber = jid => (jid || "").split("@")[0].split(":")[0];
 const isGroup = jid => jid && jid.endsWith("@g.us");
+let activeSocket = null;
+
+function jidCandidates(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value.flatMap(jidCandidates);
+  if (typeof value === "object") {
+    return jidCandidates(value.id || value.jid || value.phoneNumber || value.lid);
+  }
+  return [String(value)];
+}
+
+function sameJid(a, b) {
+  if (!a || !b) return false;
+  const left = normalizeJid(a);
+  const right = normalizeJid(b);
+  if (left && right && left === right) return true;
+
+  const isPhoneJid = value =>
+    /@s\.whatsapp\.net$/.test(String(value)) ||
+    /^\+?\d{10,15}$/.test(String(value));
+
+  return isPhoneJid(a) && isPhoneJid(b) &&
+    jidNumber(a).replace(/^\+/, "") === jidNumber(b).replace(/^\+/, "");
+}
+
+function participantIsBot(participant, sock) {
+  const participantIds = [
+    participant?.id, participant?.jid,
+    participant?.phoneNumber, participant?.lid
+  ].filter(Boolean);
+
+  const botIds = [
+    sock.user?.id, sock.user?.lid, sock.user?.phoneNumber
+  ].filter(Boolean);
+
+  return participantIds.some(pid =>
+    botIds.some(botId => sameJid(pid, botId))
+  );
+}
+
+function getBotAdmin(metadata, sock) {
+  return Boolean(metadata?.participants?.some(
+    participant => participant.admin && participantIsBot(participant, sock)
+  ));
+}
 
 function unwrapMessage(message) {
   let current = message;
@@ -83,103 +128,116 @@ const getMention = message =>
 
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 const normalizeJid = jid => jidNormalizedUser(jid || "");
-const isOwner = jid => OWNER && jidNumber(jid) === OWNER;
-
-let activeSocket = null;
-let reconnectTimer = null;
-let starting = false;
+const isOwner = jid => {
+  if (!OWNER) return false;
+  return jidCandidates(jid).some(id =>
+    jidNumber(id).replace(/^\+/, "") === OWNER
+  );
+};
 
 async function start() {
-  if (starting) return activeSocket;
-  starting = true;
+  // Carregamento compatível com Baileys ESM
+  const baileys = await import("@whiskeysockets/baileys");
+
+  makeWASocket = baileys.default;
+  useMultiFileAuthState = baileys.useMultiFileAuthState;
+  DisconnectReason = baileys.DisconnectReason;
+  fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
+  jidNormalizedUser = baileys.jidNormalizedUser;
+
+  // Carrega a sessão
+  const { state, saveCreds } =
+    await useMultiFileAuthState("./auth_info");
+
+  let version;
 
   try {
-    // Carregamento compatível com Baileys ESM
-    const baileys = await import("@whiskeysockets/baileys");
+    ({ version } = await fetchLatestBaileysVersion());
+  } catch (error) {
+    console.error(
+      "Não foi possível buscar a versão do WhatsApp:",
+      error.message
+    );
+  }
 
-    makeWASocket = baileys.default;
-    useMultiFileAuthState = baileys.useMultiFileAuthState;
-    DisconnectReason = baileys.DisconnectReason;
-    fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
-    jidNormalizedUser = baileys.jidNormalizedUser;
+  const sock = makeWASocket({
+    ...(version ? { version } : {}),
+    auth: state,
+    logger: pino({ level: "silent" }),
+    printQRInTerminal: false,
+    browser: ["SUZY BOT 27.1", "Chrome", "27.1"],
+    markOnlineOnConnect: false
+  });
 
-    const { state, saveCreds } =
-      await useMultiFileAuthState("./auth_info");
+  activeSocket = sock;
 
-    let version;
-    try {
-      ({ version } = await fetchLatestBaileysVersion());
-    } catch (error) {
-      console.error(
-        "Não foi possível buscar a versão do WhatsApp:",
-        error.message
-      );
-    }
+  sock.ev.on("creds.update", saveCreds);
 
-    const sock = makeWASocket({
-      ...(version ? { version } : {}),
-      auth: state,
-      logger: pino({ level: "silent" }),
-      printQRInTerminal: false,
-      browser: ["SUZY BOT 27.1", "Chrome", "27.1"],
-      markOnlineOnConnect: false
-    });
+  
+  // PAREAMENTO POR CÓDIGO
+  if (!state.creds.registered) {
+    if (!phoneNumber) {
+      console.error("Configure PHONE_NUMBER na Discloud.");
+    } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
+      console.error("PHONE_NUMBER inválido.");
+    } else {
+      try {
+        console.log("Aguardando conexão para gerar o código...");
 
-    activeSocket = sock;
-    sock.ev.on("creds.update", saveCreds);
+        // Espera o socket conectar de verdade
+        const connected = await new Promise((resolve) => {
+          const timeout = setTimeout(() => resolve(false), 20000);
 
-    // Um único listener controla conexão e reconexão.
-    sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
-      if (connection === "open") {
-        console.log(`${BOT_NAME} conectado.`);
-      }
+          sock.ev.on("connection.update", ({ connection }) => {
+            if (connection === "open") {
+              clearTimeout(timeout);
+              resolve(true);
+            }
 
-      if (connection === "close") {
-        const code = lastDisconnect?.error?.output?.statusCode;
-        console.error("Conexão encerrada. Código:", code);
+            if (connection === "close") {
+              clearTimeout(timeout);
+              resolve(false);
+            }
+          });
+        });
 
-        if (code === DisconnectReason.loggedOut) {
-          console.error(
-            "Sessão desconectada. Para parear novamente, faça isso somente se desejar uma nova sessão."
-          );
-          return;
+        if (!connected || activeSocket !== sock) {
+          console.log("Conexão indisponível. Não foi solicitado pareamento.");
+          return sock;
         }
 
-        if (reconnectTimer) clearTimeout(reconnectTimer);
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          start().catch(error =>
-            console.error("Falha ao reconectar:", error?.stack || error)
-          );
-        }, 3000);
-      }
-    });
+        console.log("Solicitando código de pareamento...");
 
-    // O código deve ser solicitado enquanto a conexão inicializa,
-    // e não depois de connection === "open".
-    if (!state.creds.registered) {
-      if (!phoneNumber) {
-        console.error("Configure PHONE_NUMBER na Discloud.");
-      } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
-        console.error("PHONE_NUMBER inválido. Use DDI + DDD + número.");
-      } else {
-        setTimeout(async () => {
-          if (activeSocket !== sock || state.creds.registered) return;
-          try {
-            console.log("Solicitando código de pareamento...");
-            const code = await sock.requestPairingCode(phoneNumber);
-            console.log("CÓDIGO DE PAREAMENTO:", code);
-          } catch (error) {
-            console.error(
-              "Erro ao gerar código de pareamento:",
-              error?.stack || error
-            );
-          }
-        }, 2000);
+        const code = await sock.requestPairingCode(phoneNumber);
+
+        console.log("CÓDIGO DE PAREAMENTO:", code);
+      } catch (err) {
+        console.error("Erro ao gerar pareamento:", err?.stack || err);
       }
-    } else {
-      console.log("Sessão já registrada. Tentando conectar...");
     }
+  } else {
+    console.log("✅ Sessão já registrada. Não precisa gerar outro código.");
+  }
+
+
+  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
+    if (connection === "open") {
+      console.log(`${BOT_NAME} conectado.`);
+    }
+
+    if (connection === "close") {
+      const code = lastDisconnect?.error?.output?.statusCode;
+
+      if (code !== DisconnectReason.loggedOut) {
+        console.log("Conexão encerrada. Tentando reconectar...");
+        setTimeout(start, 3000);
+      } else {
+        console.error(
+          "Sessão desconectada. Remova auth_info apenas se desejar parear novamente."
+        );
+      }
+    }
+  });
 
   // Boas-vindas e proteção da lista negra
   sock.ev.on("group-participants.update", async ev => {
@@ -192,11 +250,7 @@ async function start() {
         metadata = await sock.groupMetadata(ev.id);
       } catch {}
 
-      const botJid = normalizeJid(sock.user?.id);
-
-      const botAdmin = metadata?.participants?.some(
-        p => normalizeJid(p.id) === botJid && p.admin
-      );
+      const botAdmin = getBotAdmin(metadata, sock);
 
       for (const participant of ev.participants) {
         const number = jidNumber(participant);
@@ -238,7 +292,12 @@ async function start() {
       if (!msg.message || msg.key.fromMe) continue;
 
       const jid = msg.key.remoteJid;
-      const sender = msg.key.participant || jid;
+      const senderIds = [
+        msg.key.participant,
+        msg.key.participantAlt
+      ].filter(Boolean);
+      const sender = senderIds.find(id => isOwner(id)) ||
+        senderIds[0] || jid;
       const text = getText(msg.message).trim();
 
       const group = isGroup(jid);
@@ -261,11 +320,7 @@ async function start() {
         // Lista negra
         if (cfg.blacklist?.includes(jidNumber(sender))) {
           const metadata = await sock.groupMetadata(jid).catch(() => null);
-          const botJid = normalizeJid(sock.user?.id);
-
-          const botAdmin = metadata?.participants?.some(
-            p => normalizeJid(p.id) === botJid && p.admin
-          );
+          const botAdmin = getBotAdmin(metadata, sock);
 
           if (botAdmin) {
             try {
@@ -354,21 +409,26 @@ async function start() {
       const owner = isOwner(sender);
 
       let admins = [];
+      let mdParticipantsCache = [];
 
       if (group) {
         try {
           const md = await sock.groupMetadata(jid);
+          mdParticipantsCache = md.participants || [];
 
-          admins = md.participants
+          admins = mdParticipantsCache
             .filter(p => p.admin)
-            .map(p => normalizeJid(p.id));
+            .flatMap(p => [p.id, p.phoneNumber, p.lid].filter(Boolean))
+            .map(normalizeJid);
         } catch {}
       }
 
-      const isAdmin = owner || admins.includes(normalizeJid(sender));
+      const isAdmin = owner ||
+        senderIds.some(id => admins.includes(normalizeJid(id))) ||
+        admins.includes(normalizeJid(sender));
 
-      const botAdmin =
-        group && admins.includes(normalizeJid(sock.user?.id));
+      const botAdmin = group &&
+        getBotAdmin({ participants: mdParticipantsCache }, sock);
 
       const needAdmin = async () => {
         if (!group) {
@@ -957,7 +1017,7 @@ async function start() {
 
         if (cmd === "statusbot") {
           return await reply(
-            `🤖 ${BOT_NAME}\nVersão 27.02\nStatus: conectado\nPrefixo: ${PREFIX}`
+            `🤖 ${BOT_NAME}\nVersão 27.1\nStatus: conectado\nPrefixo: ${PREFIX}`
           );
         }
 
@@ -1043,22 +1103,10 @@ async function start() {
       }
     }
   });
-  } catch (error) {
-    console.error("Erro durante a inicialização do SUZY BOT 27.1:", error?.stack || error);
-    throw error;
-  } finally {
-    starting = false;
-  }
 }
 
 // Inicialização
 start().catch(e => {
-  console.error("Falha ao iniciar:", e?.stack || e);
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    start().catch(error =>
-      console.error("Falha ao reiniciar:", error?.stack || error)
-    );
-  }, 5000);
+  console.error("Falha ao iniciar:", e);
+  process.exit(1);
 });
