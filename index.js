@@ -25,7 +25,7 @@ const store = require("./store");
 
 const PREFIX = process.env.PREFIX || "/";
 const OWNER = String(process.env.OWNER_NUMBER || "").replace(/\D/g, "");
-const BOT_NAME = process.env.BOT_NAME || "SUKY-BOT";
+const BOT_NAME = process.env.BOT_NAME || "SUZY BOT 27.1";
 
 // Número usado para o pareamento do WhatsApp
 const phoneNumber = String(process.env.PHONE_NUMBER || "")
@@ -121,7 +121,7 @@ async function start() {
       auth: state,
       logger: pino({ level: "silent" }),
       printQRInTerminal: false,
-      browser: ["SUKY-BOT", "Chrome", "27.01"],
+      browser: ["SUZY BOT 27.1", "Chrome", "27.1"],
       markOnlineOnConnect: false
     });
 
@@ -403,7 +403,7 @@ async function start() {
           return await reply(categoryMenu(cmd));
 
         if (cmd === "ping")
-          return await reply("🏓 Pong! SUKY-BOT online.");
+          return await reply("🏓 Pong! SUZY BOT 27.1 online.");
 
         if (cmd === "dono")
           return await reply(
@@ -412,12 +412,12 @@ async function start() {
 
         if (cmd === "suporte")
           return await reply(
-            "🆘 Suporte SUKY-BOT: informe o problema e o nome do grupo ao proprietário."
+            "🆘 Suporte SUZY BOT 27.1: informe o problema e o nome do grupo ao proprietário."
           );
 
         if (cmd === "alugar" || cmd === "planos")
           return await reply(
-            "💎 Aluguel SUKY-BOT\nPlanos e valores: consulte o proprietário. Nenhuma cobrança é processada automaticamente."
+            "💎 Aluguel SUZY BOT 27.1\nPlanos e valores: consulte o proprietário. Nenhuma cobrança é processada automaticamente."
           );
 
         // Gemini
@@ -452,7 +452,7 @@ async function start() {
               body: JSON.stringify({
                 systemInstruction: {
                   parts: [{
-                    text: "Você é a assistente do SUKY-BOT. Responda em português brasileiro, de forma útil, clara e segura. Não afirme executar ações no WhatsApp; apenas explique como fazer."
+                    text: "Você é a assistente do SUZY BOT 27.1. Responda em português brasileiro, de forma útil, clara e segura. Não afirme executar ações no WhatsApp; apenas explique como fazer."
                   }]
                 },
                 contents: [{
@@ -974,7 +974,7 @@ async function start() {
 
           for (const g of groups) {
             await sock.sendMessage(g, {
-              text: "📢 AVISO DO SUKY-BOT\n" + arg
+              text: "📢 AVISO DO SUZY BOT 27.1\n" + arg
             });
 
             await sleep(1200);
@@ -1044,7 +1044,7 @@ async function start() {
     }
   });
   } catch (error) {
-    console.error("Erro durante a inicialização do SUKY-BOT:", error?.stack || error);
+    console.error("Erro durante a inicialização do SUZY BOT 27.1:", error?.stack || error);
     throw error;
   } finally {
     starting = false;
