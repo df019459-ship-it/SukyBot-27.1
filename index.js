@@ -121,30 +121,52 @@ async function start() {
 
   sock.ev.on("creds.update", saveCreds);
 
+  
   // PAREAMENTO POR CÓDIGO
   if (!state.creds.registered) {
     if (!phoneNumber) {
-      console.error(
-        "Configure PHONE_NUMBER nas variáveis da Discloud."
-      );
+      console.error("Configure PHONE_NUMBER na Discloud.");
     } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
-      console.error(
-        "PHONE_NUMBER inválido. Informe DDI + DDD + número, somente dígitos."
-      );
+      console.error("PHONE_NUMBER inválido.");
     } else {
       try {
+        console.log("Aguardando conexão para gerar o código...");
+
+        // Espera o socket conectar de verdade
+        const connected = await new Promise((resolve) => {
+          const timeout = setTimeout(() => resolve(false), 20000);
+
+          sock.ev.on("connection.update", ({ connection }) => {
+            if (connection === "open") {
+              clearTimeout(timeout);
+              resolve(true);
+            }
+
+            if (connection === "close") {
+              clearTimeout(timeout);
+              resolve(false);
+            }
+          });
+        });
+
+        if (!connected || activeSocket !== sock) {
+          console.log("Conexão indisponível. Não foi solicitado pareamento.");
+          return sock;
+        }
+
         console.log("Solicitando código de pareamento...");
 
         const code = await sock.requestPairingCode(phoneNumber);
 
-        console.log("================================");
         console.log("CÓDIGO DE PAREAMENTO:", code);
-        console.log("================================");
-        console.log(
-          "Abra o WhatsApp > Aparelhos conectados > Conectar com número de telefone."
-        );
-      } catch (error) {
-        console.error(
+      } catch (err) {
+        console.error("Erro ao gerar pareamento:", err?.stack || err);
+      }
+    }
+  } else {
+    console.log("✅ Sessão já registrada. Não precisa gerar outro código.");
+  }
+
           "Erro ao gerar código de pareamento:",
           error.message
         );
