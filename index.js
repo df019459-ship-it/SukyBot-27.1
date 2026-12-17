@@ -4,6 +4,12 @@ const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, jidN
 const pino = require("pino");
 const qrcode = require("qrcode-terminal");
 const yts = require("yt-search");
+
+let makeWASocket;
+let useMultiFileAuthState;
+let DisconnectReason;
+let fetchLatestBaileysVersion;
+let jidNormalizedUser;
 const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
 
