@@ -43,9 +43,23 @@ if (!phoneNumber) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const jidNumber = jid => (jid || "").split("@")[0].split(":")[0];
-const isGroup = jid => jid && jid.endsWith("@g.us");
-let activeSocket = null;
+const jid = msg.key.remoteJid;
+const group = isGroup(jid);
+
+const senderIds = (
+  group
+    ? [
+        msg.key.participant,
+        msg.key.participantAlt
+      ]
+    : [
+        msg.key.remoteJid,
+        msg.key.remoteJidAlt
+      ]
+).filter(Boolean);
+
+const sender = senderIds.find(id => isOwner(id)) ||
+  senderIds[0] || jid;
 
 function jidCandidates(value) {
   if (!value) return [];
