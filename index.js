@@ -85,115 +85,101 @@ const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 const normalizeJid = jid => jidNormalizedUser(jid || "");
 const isOwner = jid => OWNER && jidNumber(jid) === OWNER;
 
+let activeSocket = null;
+let reconnectTimer = null;
+let starting = false;
+
 async function start() {
-  // Carregamento compatível com Baileys ESM
-  const baileys = await import("@whiskeysockets/baileys");
-
-  makeWASocket = baileys.default;
-  useMultiFileAuthState = baileys.useMultiFileAuthState;
-  DisconnectReason = baileys.DisconnectReason;
-  fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
-  jidNormalizedUser = baileys.jidNormalizedUser;
-
-  // Carrega a sessão
-  const { state, saveCreds } =
-    await useMultiFileAuthState("./auth_info");
-
-  let version;
+  if (starting) return activeSocket;
+  starting = true;
 
   try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch (error) {
-    console.error(
-      "Não foi possível buscar a versão do WhatsApp:",
-      error.message
-    );
-  }
+    // Carregamento compatível com Baileys ESM
+    const baileys = await import("@whiskeysockets/baileys");
 
-  const sock = makeWASocket({
-    ...(version ? { version } : {}),
-    auth: state,
-    logger: pino({ level: "silent" }),
-    printQRInTerminal: false,
-    browser: ["SUKY-BOT", "Chrome", "27.01"],
-    markOnlineOnConnect: false
-  });
+    makeWASocket = baileys.default;
+    useMultiFileAuthState = baileys.useMultiFileAuthState;
+    DisconnectReason = baileys.DisconnectReason;
+    fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion;
+    jidNormalizedUser = baileys.jidNormalizedUser;
 
-  sock.ev.on("creds.update", saveCreds);
+    const { state, saveCreds } =
+      await useMultiFileAuthState("./auth_info");
 
-  
-  // PAREAMENTO POR CÓDIGO
-  if (!state.creds.registered) {
-    if (!phoneNumber) {
-      console.error("Configure PHONE_NUMBER na Discloud.");
-    } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
-      console.error("PHONE_NUMBER inválido.");
-    } else {
-      try {
-        console.log("Aguardando conexão para gerar o código...");
+    let version;
+    try {
+      ({ version } = await fetchLatestBaileysVersion());
+    } catch (error) {
+      console.error(
+        "Não foi possível buscar a versão do WhatsApp:",
+        error.message
+      );
+    }
 
-        // Espera o socket conectar de verdade
-        const connected = await new Promise((resolve) => {
-          const timeout = setTimeout(() => resolve(false), 20000);
+    const sock = makeWASocket({
+      ...(version ? { version } : {}),
+      auth: state,
+      logger: pino({ level: "silent" }),
+      printQRInTerminal: false,
+      browser: ["SUKY-BOT", "Chrome", "27.01"],
+      markOnlineOnConnect: false
+    });
 
-          sock.ev.on("connection.update", ({ connection }) => {
-            if (connection === "open") {
-              clearTimeout(timeout);
-              resolve(true);
-            }
+    activeSocket = sock;
+    sock.ev.on("creds.update", saveCreds);
 
-            if (connection === "close") {
-              clearTimeout(timeout);
-              resolve(false);
-            }
-          });
-        });
+    // Um único listener controla conexão e reconexão.
+    sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
+      if (connection === "open") {
+        console.log(`${BOT_NAME} conectado.`);
+      }
 
-        if (!connected || activeSocket !== sock) {
-          console.log("Conexão indisponível. Não foi solicitado pareamento.");
-          return sock;
+      if (connection === "close") {
+        const code = lastDisconnect?.error?.output?.statusCode;
+        console.error("Conexão encerrada. Código:", code);
+
+        if (code === DisconnectReason.loggedOut) {
+          console.error(
+            "Sessão desconectada. Para parear novamente, faça isso somente se desejar uma nova sessão."
+          );
+          return;
         }
 
-        console.log("Solicitando código de pareamento...");
-
-        const code = await sock.requestPairingCode(phoneNumber);
-
-        console.log("CÓDIGO DE PAREAMENTO:", code);
-      } catch (err) {
-        console.error("Erro ao gerar pareamento:", err?.stack || err);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          start().catch(error =>
+            console.error("Falha ao reconectar:", error?.stack || error)
+          );
+        }, 3000);
       }
-    }
-  } else {
-    console.log("✅ Sessão já registrada. Não precisa gerar outro código.");
-  }
+    });
 
-          "Erro ao gerar código de pareamento:",
-          error.message
-        );
-      }
-    }
-  } else {
-    console.log("Sessão já registrada. Tentando conectar...");
-  }
-
-  sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
-    if (connection === "open") {
-      console.log(`${BOT_NAME} conectado.`);
-    }
-
-    if (connection === "close") {
-      const code = lastDisconnect?.error?.output?.statusCode;
-
-      if (code !== DisconnectReason.loggedOut) {
-        console.log("Conexão encerrada. Tentando reconectar...");
-        setTimeout(start, 3000);
+    // O código deve ser solicitado enquanto a conexão inicializa,
+    // e não depois de connection === "open".
+    if (!state.creds.registered) {
+      if (!phoneNumber) {
+        console.error("Configure PHONE_NUMBER na Discloud.");
+      } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
+        console.error("PHONE_NUMBER inválido. Use DDI + DDD + número.");
       } else {
-        console.error(
-          "Sessão desconectada. Remova auth_info apenas se desejar parear novamente."
-        );
+        setTimeout(async () => {
+          if (activeSocket !== sock || state.creds.registered) return;
+          try {
+            console.log("Solicitando código de pareamento...");
+            const code = await sock.requestPairingCode(phoneNumber);
+            console.log("CÓDIGO DE PAREAMENTO:", code);
+          } catch (error) {
+            console.error(
+              "Erro ao gerar código de pareamento:",
+              error?.stack || error
+            );
+          }
+        }, 2000);
       }
+    } else {
+      console.log("Sessão já registrada. Tentando conectar...");
     }
-  });
 
   // Boas-vindas e proteção da lista negra
   sock.ev.on("group-participants.update", async ev => {
@@ -1057,10 +1043,22 @@ async function start() {
       }
     }
   });
+  } catch (error) {
+    console.error("Erro durante a inicialização do SUKY-BOT:", error?.stack || error);
+    throw error;
+  } finally {
+    starting = false;
+  }
 }
 
 // Inicialização
 start().catch(e => {
-  console.error("Falha ao iniciar:", e);
-  process.exit(1);
+  console.error("Falha ao iniciar:", e?.stack || e);
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    start().catch(error =>
+      console.error("Falha ao reiniciar:", error?.stack || error)
+    );
+  }, 5000);
 });
