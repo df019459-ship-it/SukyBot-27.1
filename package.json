@@ -1,12 +1,16 @@
+
 {
   "name": "suky-bot",
   "version": "27.2.0",
   "description": "SUKY-BOT WhatsApp bot for Discloud",
   "main": "index.js",
-  "scripts": { "start": "node index.js" },
+  "scripts": {
+    "start": "node index.js"
+  },
   "type": "commonjs",
-  "scripts": { "start": "node src/index.js" },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@whiskeysockets/baileys": "^6.7.18",
     "dotenv": "^16.4.7",
