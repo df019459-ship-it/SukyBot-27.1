@@ -1,5 +1,5 @@
-
 require("dotenv").config();
+
 process.on("uncaughtException", (err) => {
   console.error("❌ ERRO FATAL:", err.stack || err);
 });
@@ -11,6 +11,7 @@ process.on("unhandledRejection", (reason) => {
 process.on("exit", (code) => {
   console.error("⚠️ PROCESSO ENCERRADO. Código:", code);
 });
+
 const pino = require("pino");
 const yts = require("yt-search");
 
@@ -19,6 +20,7 @@ let useMultiFileAuthState;
 let DisconnectReason;
 let fetchLatestBaileysVersion;
 let jidNormalizedUser;
+let activeSocket;
 
 const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
@@ -28,8 +30,7 @@ const OWNER = String(process.env.OWNER_NUMBER || "5582996813027").replace(/\D/g,
 const BOT_NAME = process.env.BOT_NAME || "SUZY BOT 27.1";
 
 // Número usado para o pareamento do WhatsApp
-const phoneNumber = String(process.env.PHONE_NUMBER || "")
-  .replace(/\D/g, "");
+const phoneNumber = String(process.env.PHONE_NUMBER || "").replace(/\D/g, "");
 
 console.log("Verificação PHONE_NUMBER:", {
   configurado: Boolean(phoneNumber),
@@ -43,23 +44,16 @@ if (!phoneNumber) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const jid = msg.key.remoteJid;
-const group = isGroup(jid);
 
-const senderIds = (
-  group
-    ? [
-        msg.key.participant,
-        msg.key.participantAlt
-      ]
-    : [
-        msg.key.remoteJid,
-        msg.key.remoteJidAlt
-      ]
-).filter(Boolean);
+const isGroup = jid => String(jid || "").endsWith("@g.us");
 
-const sender = senderIds.find(id => isOwner(id)) ||
-  senderIds[0] || jid;
+function jidNumber(jid) {
+  if (!jid) return "";
+  if (typeof jid === "object") {
+    jid = jid.id || jid.jid || jid.phoneNumber || jid.remoteJid || jid.lid || "";
+  }
+  return String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
+}
 
 function jidCandidates(value) {
   if (!value) return [];
@@ -69,6 +63,22 @@ function jidCandidates(value) {
   }
   return [String(value)];
 }
+
+const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
+const normalizeJid = jid => {
+  if (!jid) return "";
+  if (typeof jid === "object") {
+    jid = jid.id || jid.jid || jid.phoneNumber || jid.remoteJid || jid.lid || "";
+  }
+  return jidNormalizedUser ? jidNormalizedUser(String(jid)) : String(jid);
+};
+
+const isOwner = jid => {
+  if (!OWNER) return false;
+  return jidCandidates(jid).some(id =>
+    jidNumber(id).replace(/^\+/, "") === OWNER
+  );
+};
 
 function sameJid(a, b) {
   if (!a || !b) return false;
@@ -80,18 +90,25 @@ function sameJid(a, b) {
     /@s\.whatsapp\.net$/.test(String(value)) ||
     /^\+?\d{10,15}$/.test(String(value));
 
-  return isPhoneJid(a) && isPhoneJid(b) &&
-    jidNumber(a).replace(/^\+/, "") === jidNumber(b).replace(/^\+/, "");
+  return (
+    isPhoneJid(a) &&
+    isPhoneJid(b) &&
+    jidNumber(a).replace(/^\+/, "") === jidNumber(b).replace(/^\+/, "")
+  );
 }
 
 function participantIsBot(participant, sock) {
   const participantIds = [
-    participant?.id, participant?.jid,
-    participant?.phoneNumber, participant?.lid
+    participant?.id,
+    participant?.jid,
+    participant?.phoneNumber,
+    participant?.lid
   ].filter(Boolean);
 
   const botIds = [
-    sock.user?.id, sock.user?.lid, sock.user?.phoneNumber
+    sock.user?.id,
+    sock.user?.lid,
+    sock.user?.phoneNumber
   ].filter(Boolean);
 
   return participantIds.some(pid =>
@@ -100,9 +117,11 @@ function participantIsBot(participant, sock) {
 }
 
 function getBotAdmin(metadata, sock) {
-  return Boolean(metadata?.participants?.some(
-    participant => participant.admin && participantIsBot(participant, sock)
-  ));
+  return Boolean(
+    metadata?.participants?.some(
+      participant => participant.admin && participantIsBot(participant, sock)
+    )
+  );
 }
 
 function unwrapMessage(message) {
@@ -140,15 +159,6 @@ const getText = message => {
 const getMention = message =>
   unwrapMessage(message).extendedTextMessage?.contextInfo?.mentionedJid || [];
 
-const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
-const normalizeJid = jid => jidNormalizedUser(jid || "");
-const isOwner = jid => {
-  if (!OWNER) return false;
-  return jidCandidates(jid).some(id =>
-    jidNumber(id).replace(/^\+/, "") === OWNER
-  );
-};
-
 async function start() {
   // Carregamento compatível com Baileys ESM
   const baileys = await import("@whiskeysockets/baileys");
@@ -160,8 +170,7 @@ async function start() {
   jidNormalizedUser = baileys.jidNormalizedUser;
 
   // Carrega a sessão
-  const { state, saveCreds } =
-    await useMultiFileAuthState("./auth_info");
+  const { state, saveCreds } = await useMultiFileAuthState("./auth_info");
 
   let version;
 
@@ -187,7 +196,6 @@ async function start() {
 
   sock.ev.on("creds.update", saveCreds);
 
-  
   // PAREAMENTO POR CÓDIGO
   if (!state.creds.registered) {
     if (!phoneNumber) {
@@ -198,7 +206,6 @@ async function start() {
       try {
         console.log("Aguardando conexão para gerar o código...");
 
-        // Espera o socket conectar de verdade
         const connected = await new Promise((resolve) => {
           const timeout = setTimeout(() => resolve(false), 20000);
 
@@ -233,7 +240,6 @@ async function start() {
     console.log("✅ Sessão já registrada. Não precisa gerar outro código.");
   }
 
-
   sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
     if (connection === "open") {
       console.log(`${BOT_NAME} conectado.`);
@@ -267,14 +273,15 @@ async function start() {
       const botAdmin = getBotAdmin(metadata, sock);
 
       for (const participant of ev.participants) {
+        const participantJid = normalizeJid(participant);
         const number = jidNumber(participant);
 
         if (cfg.blacklist.includes(number)) {
-          if (botAdmin) {
+          if (botAdmin && participantJid) {
             try {
               await sock.groupParticipantsUpdate(
                 ev.id,
-                [participant],
+                [participantJid],
                 "remove"
               );
             } catch (error) {
@@ -288,10 +295,10 @@ async function start() {
           continue;
         }
 
-        if (cfg.welcome) {
+        if (cfg.welcome && participantJid) {
           await sock.sendMessage(ev.id, {
             text: `👋 Bem-vindo(a), @${number}!`,
-            mentions: [participant]
+            mentions: [participantJid]
           });
         }
       }
@@ -306,15 +313,17 @@ async function start() {
       if (!msg.message || msg.key.fromMe) continue;
 
       const jid = msg.key.remoteJid;
-      const senderIds = [
-        msg.key.participant,
-        msg.key.participantAlt
-      ].filter(Boolean);
-      const sender = senderIds.find(id => isOwner(id)) ||
-        senderIds[0] || jid;
+      const group = isGroup(jid);
+
+      const senderIds = (
+        group
+          ? [msg.key.participant, msg.key.participantAlt]
+          : [msg.key.remoteJid, msg.key.remoteJidAlt]
+      ).filter(Boolean);
+
+      const sender = senderIds.find(id => isOwner(id)) || senderIds[0] || jid;
       const text = getText(msg.message).trim();
 
-      const group = isGroup(jid);
       const cfg = group ? store.group(jid) : {};
 
       // Usuário silenciado
@@ -437,12 +446,13 @@ async function start() {
         } catch {}
       }
 
-      const isAdmin = owner ||
+      const isAdmin =
+        owner ||
         senderIds.some(id => admins.includes(normalizeJid(id))) ||
         admins.includes(normalizeJid(sender));
 
-      const botAdmin = group &&
-        getBotAdmin({ participants: mdParticipantsCache }, sock);
+      const botAdmin =
+        group && getBotAdmin({ participants: mdParticipantsCache }, sock);
 
       const needAdmin = async () => {
         if (!group) {
@@ -459,7 +469,7 @@ async function start() {
       };
 
       const needBotAdmin = async () => {
-        if (!await needAdmin()) return false;
+        if (!(await needAdmin())) return false;
 
         if (!botAdmin) {
           await reply("⚠️ Primeiro torne o bot administrador do grupo.");
@@ -473,8 +483,7 @@ async function start() {
         if (cmd === "menu" || cmd === "help")
           return await reply(mainMenu());
 
-        if (menus[cmd])
-          return await reply(categoryMenu(cmd));
+        if (menus[cmd]) return await reply(categoryMenu(cmd));
 
         if (cmd === "ping")
           return await reply("🏓 Pong! SUZY BOT 27.1 online.");
@@ -511,11 +520,9 @@ async function start() {
           }
 
           try {
-            const model =
-              process.env.GEMINI_MODEL || "gemini-2.5-flash";
+            const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
-            const endpoint =
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
             const response = await fetch(endpoint, {
               method: "POST",
@@ -525,14 +532,18 @@ async function start() {
               },
               body: JSON.stringify({
                 systemInstruction: {
-                  parts: [{
-                    text: "Você é a assistente do SUZY BOT 27.1. Responda em português brasileiro, de forma útil, clara e segura. Não afirme executar ações no WhatsApp; apenas explique como fazer."
-                  }]
+                  parts: [
+                    {
+                      text: "Você é a assistente do SUZY BOT 27.1. Responda em português brasileiro, de forma útil, clara e segura. Não afirme executar ações no WhatsApp; apenas explique como fazer."
+                    }
+                  ]
                 },
-                contents: [{
-                  role: "user",
-                  parts: [{ text: arg }]
-                }],
+                contents: [
+                  {
+                    role: "user",
+                    parts: [{ text: arg }]
+                  }
+                ],
                 generationConfig: {
                   temperature: 0.7,
                   maxOutputTokens: 900
@@ -561,7 +572,8 @@ async function start() {
               .trim();
 
             return await reply(
-              answer || "O Gemini não retornou texto. Tente reformular a pergunta."
+              answer ||
+                "O Gemini não retornou texto. Tente reformular a pergunta."
             );
           } catch (e) {
             console.error("Erro Gemini:", e.message);
@@ -584,17 +596,22 @@ async function start() {
             return await reply("Não encontrei resultados. Tente outro nome.");
 
           return await reply(
-            "🎵 RESULTADOS PARA: " + arg + "\n\n" +
-            vids.map((v, i) =>
-              `${i + 1}. ${v.title}\nCanal: ${v.author?.name || "—"}\nDuração: ${v.timestamp || "—"}\n${v.url}`
-            ).join("\n\n") +
-            "\n\nUse fontes oficiais/autorizadas para ouvir ou baixar."
+            "🎵 RESULTADOS PARA: " +
+              arg +
+              "\n\n" +
+              vids
+                .map(
+                  (v, i) =>
+                    `${i + 1}. ${v.title}\nCanal: ${v.author?.name || "—"}\nDuração: ${v.timestamp || "—"}\n${v.url}`
+                )
+                .join("\n\n") +
+              "\n\nUse fontes oficiais/autorizadas para ouvir ou baixar."
           );
         }
 
         // Proteções
         if (["antilink", "antispam", "antiflood", "antiporno"].includes(cmd)) {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const val = args[0]?.toLowerCase();
 
@@ -608,7 +625,7 @@ async function start() {
         }
 
         if (cmd === "welcome" || cmd === "boasvindas") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const val = args[0]?.toLowerCase();
 
@@ -642,9 +659,13 @@ async function start() {
           const today = new Date();
 
           const days =
-            cmd === "rankdia" ? 1 :
-            cmd === "ranksemanal" ? 7 :
-            cmd === "rankmensal" ? 30 : 0;
+            cmd === "rankdia"
+              ? 1
+              : cmd === "ranksemanal"
+                ? 7
+                : cmd === "rankmensal"
+                  ? 30
+                  : 0;
 
           const rows = Object.entries(store.db.users)
             .map(([id, user]) => {
@@ -672,15 +693,15 @@ async function start() {
 
           return await reply(
             `🏆 RANKING ${label}\n` +
-            (rows.map(([id, xp], i) =>
-              `${i + 1}. @${jidNumber(id)} — ${xp} XP`
-            ).join("\n") || "Ainda não há dados.")
+              (rows
+                .map(([id, xp], i) => `${i + 1}. @${jidNumber(id)} — ${xp} XP`)
+                .join("\n") || "Ainda não há dados.")
           );
         }
 
         // Abrir e fechar grupo
         if (cmd === "abrirgp" || cmd === "fechargp") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
 
           await sock.groupSettingUpdate(
             jid,
@@ -696,7 +717,7 @@ async function start() {
 
         // Banir, promover e rebaixar
         if (cmd === "ban" || cmd === "promover" || cmd === "rebaixar") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
 
           const targets = getMention(msg.message);
 
@@ -716,12 +737,11 @@ async function start() {
         }
 
         if (cmd === "add") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
 
           const num = arg.replace(/\D/g, "");
 
-          if (num.length < 10)
-            return await reply("Use /add 55DDDNUMERO");
+          if (num.length < 10) return await reply("Use /add 55DDDNUMERO");
 
           await sock.groupParticipantsUpdate(
             jid,
@@ -733,7 +753,7 @@ async function start() {
         }
 
         if (cmd === "antivizu") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           return await reply(
             "⚠️ Este recurso não é suportado de forma confiável pela API do WhatsApp/Baileys. Nenhuma configuração foi alterada."
@@ -741,7 +761,7 @@ async function start() {
         }
 
         if (cmd === "antilinkhard") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const val = args[0]?.toLowerCase();
 
@@ -756,7 +776,7 @@ async function start() {
         }
 
         if (cmd === "nomegp") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
           if (!arg) return await reply("Use /nomegp novo nome");
 
           await sock.groupUpdateSubject(jid, arg.slice(0, 100));
@@ -765,7 +785,7 @@ async function start() {
         }
 
         if (cmd === "descgp") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
           if (!arg) return await reply("Use /descgp nova descrição");
 
           await sock.groupUpdateDescription(jid, arg.slice(0, 2048));
@@ -774,27 +794,28 @@ async function start() {
         }
 
         if (cmd === "revogarlink") {
-          if (!await needBotAdmin()) return;
+          if (!(await needBotAdmin())) return;
 
           const r = await sock.groupRevokeInvite(jid);
 
           return await reply(
-            "🔗 Link do grupo revogado. Novo link: https://chat.whatsapp.com/" + r.code
+            "🔗 Link do grupo revogado. Novo link: https://chat.whatsapp.com/" +
+              r.code
           );
         }
 
         if (cmd === "marcar" || cmd === "hidetag") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const md = await sock.groupMetadata(jid);
           const mentions = md.participants.map(x => x.id);
 
-          const body =
-            arg || (cmd === "marcar" ? "Atenção, grupo!" : "");
+          const body = arg || (cmd === "marcar" ? "Atenção, grupo!" : "");
 
           return await sock.sendMessage(jid, {
             text:
-              body + "\n\n" +
+              body +
+              "\n\n" +
               (cmd === "marcar"
                 ? mentions.map(x => "@" + jidNumber(x)).join(" ")
                 : ""),
@@ -804,7 +825,7 @@ async function start() {
 
         // Mutar e desmutar
         if (cmd === "mutar" || cmd === "desmutar") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const targets = getMention(msg.message);
 
@@ -814,8 +835,7 @@ async function start() {
           for (const t of targets) {
             cfg.muted = cfg.muted || [];
 
-            if (cmd === "mutar" && !cfg.muted.includes(t))
-              cfg.muted.push(t);
+            if (cmd === "mutar" && !cfg.muted.includes(t)) cfg.muted.push(t);
 
             if (cmd === "desmutar")
               cfg.muted = cfg.muted.filter(x => x !== t);
@@ -832,7 +852,7 @@ async function start() {
 
         // Advertências
         if (cmd === "adverter" || cmd === "rmadv") {
-          if (!await needAdmin()) return;
+          if (!(await needAdmin())) return;
 
           const targets = getMention(msg.message);
 
@@ -853,7 +873,7 @@ async function start() {
 
           return await reply(
             "⚠️ Advertências atualizadas:\n" +
-            targets.map(t => `@${jidNumber(t)}: ${cfg.warnings[t]}`).join("\n")
+              targets.map(t => `@${jidNumber(t)}: ${cfg.warnings[t]}`).join("\n")
           );
         }
 
@@ -861,266 +881,4 @@ async function start() {
         if (
           cmd === "listanegra" ||
           cmd === "addlistanegra" ||
-          cmd === "rmlistanegra"
-        ) {
-          if (!await needAdmin()) return;
-
-          cfg.blacklist = cfg.blacklist || [];
-
-          if (cmd === "listanegra") {
-            return await reply(
-              "🚫 Lista negra:\n" + (cfg.blacklist.join("\n") || "Vazia.")
-            );
-          }
-
-          const num = arg.replace(/\D/g, "");
-
-          if (!num)
-            return await reply(`Use /${cmd} 55DDDNUMERO`);
-
-          if (cmd === "addlistanegra" && !cfg.blacklist.includes(num))
-            cfg.blacklist.push(num);
-
-          if (cmd === "rmlistanegra")
-            cfg.blacklist = cfg.blacklist.filter(x => x !== num);
-
-          store.save();
-
-          if (cmd === "addlistanegra") {
-            const metadata = await sock.groupMetadata(jid).catch(() => null);
-
-            const match = metadata?.participants?.find(
-              p => jidNumber(p.id) === num
-            );
-
-            if (match && botAdmin) {
-              try {
-                await sock.groupParticipantsUpdate(
-                  jid,
-                  [match.id],
-                  "remove"
-                );
-              } catch (error) {
-                console.error(
-                  "Falha removendo integrante da lista negra:",
-                  error.message
-                );
-              }
-            }
-          }
-
-          return await reply(
-            "✅ Lista negra atualizada. A remoção automática exige que o bot seja administrador."
-          );
-        }
-
-        // Sorteio
-        if (cmd === "sortear") {
-          if (!group) return await reply("Use em um grupo.");
-
-          const md = await sock.groupMetadata(jid);
-
-          const people = md.participants.filter(
-            x => !x.id.endsWith(
-              sock.user.id.split(":")[0] + "@s.whatsapp.net"
-            )
-          );
-
-          if (!people.length)
-            return await reply("Não há participantes para sortear.");
-
-          const winner =
-            people[Math.floor(Math.random() * people.length)].id;
-
-          return await sock.sendMessage(jid, {
-            text: `🎉 Sorteado: @${jidNumber(winner)}`,
-            mentions: [winner]
-          });
-        }
-
-        if (cmd === "chance") {
-          if (!arg) return await reply("Use /chance sua pergunta");
-
-          return await reply(
-            `🔮 Chance de "${arg}": ${Math.floor(Math.random() * 101)}%`
-          );
-        }
-
-        if (cmd === "ppt") {
-          const opts = ["pedra", "papel", "tesoura"];
-          const userChoice = arg.toLowerCase();
-
-          if (!opts.includes(userChoice)) {
-            return await reply(
-              "Use /ppt pedra, /ppt papel ou /ppt tesoura"
-            );
-          }
-
-          const botChoice = opts[Math.floor(Math.random() * 3)];
-
-          const win =
-            userChoice === botChoice
-              ? "Empate!"
-              : (
-                  userChoice === "pedra" && botChoice === "tesoura" ||
-                  userChoice === "papel" && botChoice === "pedra" ||
-                  userChoice === "tesoura" && botChoice === "papel"
-                )
-                ? "Você venceu!"
-                : "Eu venci!";
-
-          return await reply(
-            `✊ Você: ${userChoice}\n🤖 Bot: ${botChoice}\n${win}`
-          );
-        }
-
-        if (cmd === "verdade")
-          return await reply(
-            "🎯 Verdade: qual foi uma situação engraçada que você nunca esqueceu?"
-          );
-
-        if (cmd === "desafio")
-          return await reply("🎲 Desafio: conte uma piada sem rir!");
-
-        if (cmd === "piada")
-          return await reply(
-            "😂 Por que o livro de matemática ficou triste? Porque tinha muitos problemas."
-          );
-
-        if (cmd === "regras")
-          return await reply(
-            "📜 Regras do grupo: respeite todos, evite spam, conteúdo impróprio e links não autorizados. Peça aos ADMs as regras específicas."
-          );
-
-        if (cmd === "atividade") {
-          const target = getMention(msg.message)[0] || sender;
-          const u = store.user(target);
-
-          return await reply(
-            `📊 Atividade de @${jidNumber(target)}\nMensagens contabilizadas: ${u.messages}\nXP: ${u.xp}`
-          );
-        }
-
-        if (cmd === "top10" || cmd === "ranklevel") {
-          const rows = Object.entries(store.db.users)
-            .sort(
-              (a, b) =>
-                Math.floor(b[1].xp / 100) -
-                Math.floor(a[1].xp / 100)
-            )
-            .slice(0, 10);
-
-          return await reply(
-            "🏆 TOP 10 NÍVEIS\n" +
-            (
-              rows.map(([id, u], i) =>
-                `${i + 1}. @${jidNumber(id)} — nível ${Math.floor(u.xp / 100) + 1}`
-              ).join("\n") || "Sem dados ainda."
-            )
-          );
-        }
-
-        if (cmd === "sync") {
-          if (!owner)
-            return await reply("⛔ Comando exclusivo do dono.");
-
-          return await reply(
-            "✅ Comandos e configurações locais sincronizados."
-          );
-        }
-
-        if (cmd === "statusbot") {
-          return await reply(
-            `🤖 ${BOT_NAME}\nVersão 27.1\nStatus: conectado\nPrefixo: ${PREFIX}`
-          );
-        }
-
-        // Aviso para grupos cadastrados
-        if (cmd === "broadcast") {
-          if (!owner)
-            return await reply("⛔ Comando exclusivo do dono.");
-
-          if (!arg)
-            return await reply("Use /broadcast mensagem");
-
-          const groups = Object.keys(store.db.groups)
-            .filter(x => x.endsWith("@g.us"));
-
-          for (const g of groups) {
-            await sock.sendMessage(g, {
-              text: "📢 AVISO DO SUZY BOT 27.1\n" + arg
-            });
-
-            await sleep(1200);
-          }
-
-          return await reply(
-            `Aviso enviado para ${groups.length} grupos cadastrados.`
-          );
-        }
-
-        if (cmd === "limpar") {
-          return await reply(
-            "⚠️ O WhatsApp não permite apagar todo o histórico do grupo pelo bot. Use /deletar respondendo a uma mensagem, quando implementado."
-          );
-        }
-
-        if (cmd === "deletar") {
-          if (!isAdmin)
-            return await reply("⛔ Apenas ADMs.");
-
-          const ctx =
-            msg.message?.extendedTextMessage?.contextInfo;
-
-          if (!ctx?.stanzaId) {
-            return await reply(
-              "Responda à mensagem que deseja apagar com /deletar."
-            );
-          }
-
-          const botJid = normalizeJid(sock.user?.id);
-
-          const quotedParticipant = ctx.participant
-            ? normalizeJid(ctx.participant)
-            : undefined;
-
-          await sock.sendMessage(jid, {
-            delete: {
-              remoteJid: jid,
-              fromMe: quotedParticipant
-                ? quotedParticipant === botJid
-                : Boolean(ctx.fromMe),
-              id: ctx.stanzaId,
-              participant: ctx.participant
-            }
-          });
-
-          return;
-        }
-
-        if (cmd === "ajuda" || cmd === "helpme") {
-          return await reply(
-            "Use /menu para ver as categorias e comandos disponíveis."
-          );
-        }
-
-        return await reply(
-          "Comando ainda não implementado. Digite /menu para ver os comandos disponíveis."
-        );
-
-      } catch (e) {
-        console.error("Erro no comando", cmd, e);
-
-        await reply(
-          "❌ Não foi possível executar esse comando. Verifique permissões e logs."
-        );
-      }
-    }
-  });
-}
-
-// Inicialização
-start().catch(e => {
-  console.error("Falha ao iniciar:", e);
-  process.exit(1);
-});
+          cmd === "
