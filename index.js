@@ -1,6 +1,16 @@
 
 require("dotenv").config();
+process.on("uncaughtException", (err) => {
+  console.error("❌ ERRO FATAL:", err.stack || err);
+});
 
+process.on("unhandledRejection", (reason) => {
+  console.error("❌ PROMISE REJEITADA:", reason);
+});
+
+process.on("exit", (code) => {
+  console.error("⚠️ PROCESSO ENCERRADO. Código:", code);
+});
 const pino = require("pino");
 const yts = require("yt-search");
 
