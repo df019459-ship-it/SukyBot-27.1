@@ -14,8 +14,23 @@ const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
 
 const PREFIX = process.env.PREFIX || "/";
-const OWNER = (process.env.OWNER_NUMBER || "").replace(/\D/g, "");
+const OWNER = String(process.env.OWNER_NUMBER || "").replace(/\D/g, "");
 const BOT_NAME = process.env.BOT_NAME || "SUKY-BOT";
+
+// Número usado para o pareamento do WhatsApp
+const phoneNumber = String(process.env.PHONE_NUMBER || "")
+  .replace(/\D/g, "");
+
+console.log("Verificação PHONE_NUMBER:", {
+  configurado: Boolean(phoneNumber),
+  quantidadeDeDigitos: phoneNumber.length
+});
+
+if (!phoneNumber) {
+  console.error("ERRO: PHONE_NUMBER não foi recebida pela aplicação.");
+} else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
+  console.error("ERRO: PHONE_NUMBER deve conter DDI + DDD + número.");
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jidNumber = jid => (jid || "").split("@")[0].split(":")[0];
@@ -23,6 +38,7 @@ const isGroup = jid => jid && jid.endsWith("@g.us");
 
 function unwrapMessage(message) {
   let current = message;
+
   while (current) {
     const next =
       current.ephemeralMessage?.message ||
@@ -33,11 +49,13 @@ function unwrapMessage(message) {
     if (!next) break;
     current = next;
   }
+
   return current || {};
 }
 
 const getText = message => {
   const m = unwrapMessage(message);
+
   return (
     m.conversation ||
     m.extendedTextMessage?.text ||
@@ -72,14 +90,18 @@ async function start() {
     await useMultiFileAuthState("./auth_info");
 
   let version;
+
   try {
     ({ version } = await fetchLatestBaileysVersion());
   } catch (error) {
-    console.error("Não foi possível buscar a versão do WhatsApp:", error.message);
+    console.error(
+      "Não foi possível buscar a versão do WhatsApp:",
+      error.message
+    );
   }
 
   const sock = makeWASocket({
-    version,
+    ...(version ? { version } : {}),
     auth: state,
     logger: pino({ level: "silent" }),
     printQRInTerminal: false,
@@ -91,10 +113,14 @@ async function start() {
 
   // PAREAMENTO POR CÓDIGO
   if (!state.creds.registered) {
-    const phoneNumber = (process.env.PHONE_NUMBER || "").replace(/\D/g, "");
-
     if (!phoneNumber) {
-      console.error("Configure PHONE_NUMBER nas variáveis da Discloud.");
+      console.error(
+        "Configure PHONE_NUMBER nas variáveis da Discloud."
+      );
+    } else if (phoneNumber.length < 12 || phoneNumber.length > 13) {
+      console.error(
+        "PHONE_NUMBER inválido. Informe DDI + DDD + número, somente dígitos."
+      );
     } else {
       try {
         console.log("Solicitando código de pareamento...");
@@ -104,9 +130,14 @@ async function start() {
         console.log("================================");
         console.log("CÓDIGO DE PAREAMENTO:", code);
         console.log("================================");
-        console.log("Abra o WhatsApp > Aparelhos conectados > Conectar com número de telefone.");
+        console.log(
+          "Abra o WhatsApp > Aparelhos conectados > Conectar com número de telefone."
+        );
       } catch (error) {
-        console.error("Erro ao gerar código de pareamento:", error.message);
+        console.error(
+          "Erro ao gerar código de pareamento:",
+          error.message
+        );
       }
     }
   } else {
@@ -144,6 +175,7 @@ async function start() {
       } catch {}
 
       const botJid = normalizeJid(sock.user?.id);
+
       const botAdmin = metadata?.participants?.some(
         p => normalizeJid(p.id) === botJid && p.admin
       );
@@ -166,6 +198,7 @@ async function start() {
               );
             }
           }
+
           continue;
         }
 
@@ -202,6 +235,7 @@ async function start() {
         try {
           await sock.sendMessage(jid, { delete: msg.key });
         } catch {}
+
         continue;
       }
 
@@ -220,6 +254,7 @@ async function start() {
               await sock.groupParticipantsUpdate(jid, [sender], "remove");
             } catch {}
           }
+
           continue;
         }
 
@@ -248,6 +283,7 @@ async function start() {
           try {
             await sock.sendMessage(jid, { delete: msg.key });
           } catch {}
+
           continue;
         }
 
@@ -264,6 +300,7 @@ async function start() {
             await sock.sendMessage(jid, {
               text: "⚠️ Evite enviar muitas mensagens seguidas."
             });
+
             continue;
           }
         }
@@ -273,6 +310,7 @@ async function start() {
           try {
             await sock.sendMessage(jid, { delete: msg.key });
           } catch {}
+
           continue;
         }
 
@@ -281,6 +319,7 @@ async function start() {
           try {
             await sock.sendMessage(jid, { delete: msg.key });
           } catch {}
+
           continue;
         }
       }
@@ -301,6 +340,7 @@ async function start() {
       if (group) {
         try {
           const md = await sock.groupMetadata(jid);
+
           admins = md.participants
             .filter(p => p.admin)
             .map(p => normalizeJid(p.id));
@@ -308,6 +348,7 @@ async function start() {
       }
 
       const isAdmin = owner || admins.includes(normalizeJid(sender));
+
       const botAdmin =
         group && admins.includes(normalizeJid(sock.user?.id));
 
@@ -432,6 +473,7 @@ async function start() {
             );
           } catch (e) {
             console.error("Erro Gemini:", e.message);
+
             return await reply(
               "❌ Falha ao conectar ao Gemini. Tente novamente em instantes."
             );
@@ -976,6 +1018,7 @@ async function start() {
 
       } catch (e) {
         console.error("Erro no comando", cmd, e);
+
         await reply(
           "❌ Não foi possível executar esse comando. Verifique permissões e logs."
         );
