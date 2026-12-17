@@ -26,7 +26,7 @@ const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
 
 const PREFIX = process.env.PREFIX || "/";
-const OWNER = String(process.env.OWNER_NUMBER || "5582996813027").replace(/\D/g, "");
+const OWNER = String(process.env.OWNER_NUMBER || "5582996813027" ).replace(/\D/g, "");
 const BOT_NAME = process.env.BOT_NAME || "SUZY BOT 27.1";
 
 // Número usado para o pareamento do WhatsApp
@@ -45,21 +45,31 @@ if (!phoneNumber) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const isGroup = jid => String(jid || "").endsWith("@g.us");
+const jid = msg.key.remoteJid;
+const group = isGroup(jid);
 
-function jidNumber(jid) {
-  if (!jid) return "";
-  if (typeof jid === "object") {
-    jid = jid.id || jid.jid || jid.phoneNumber || jid.remoteJid || jid.lid || "";
-  }
-  return String(jid).split("@")[0].split(":")[0].replace(/\D/g, "");
-}
+const senderIds = (
+  group
+    ? [
+        msg.key.participant,
+        msg.key.participantAlt
+      ]
+    : [
+        msg.key.remoteJid,
+        msg.key.remoteJidAlt
+      ]
+).filter(Boolean);
 
-function jidCandidates(value) {
-  if (!value) return [];
-  if (Array.isArray(value)) return value.flatMap(jidCandidates);
-  if (typeof value === "object") {
-    return jidCandidates(value.id || value.jid || value.phoneNumber || value.lid);
+const sender =
+  senderIds.find(id => isOwner(id)) ||
+  senderIds.find(id => jidNumber(id)) ||
+  senderIds[0] ||
+  jid;
+
+const text = getText(msg.message).trim();
+
+const owner = isOwner(senderIds);
+
   }
   return [String(value)];
 }
