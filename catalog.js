@@ -12,7 +12,7 @@ const menus = {
 };
 function mainMenu() {
  return `╭━━〔 🤖 SUKY-BOT V27.01〕━━╮
-┃ 👑 Dono: configurável
+┃ 👑 Dono: T.K 5582996813027
 ┃ 🟢 Status: Online
 ┃ Prefixo: /
 ┃ Comandos disponíveis: consulte os menus
