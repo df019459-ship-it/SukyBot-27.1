@@ -434,6 +434,25 @@ if (menus?.[cmd]) {
   continue;
 }          
 
+// MENU PRINCIPAL
+if (cmd === "menu") {
+  await reply(mainMenu());
+  continue;
+}
+
+// MENUS DE CATEGORIAS
+if (menus && menus[cmd]) {
+  await reply(categoryMenu(cmd));
+  continue;
+}
+
+
+// MENUS DE CATEGORIAS
+if (menus && menus[cmd]) {
+  await reply(categoryMenu(cmd));
+  continue;
+}
+
             if (!owner) {
               await reply("⛔ Somente o proprietário principal pode executar este comando.");
               continue;
