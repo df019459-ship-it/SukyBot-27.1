@@ -424,6 +424,15 @@ async function start() {
               senderIds,
               owner
             });
+               if (cmd === "menu") {
+  await reply(mainMenu());
+  continue;
+}
+
+if (menus?.[cmd]) {
+  await reply(categoryMenu(cmd));
+  continue;
+}          
 
             if (!owner) {
               await reply("⛔ Somente o proprietário principal pode executar este comando.");
