@@ -423,10 +423,16 @@ async function start() {
   store.save();
 
   await reply(
-    "👑 PROPRIETÁRIO RECONHECIDO!\n\n" +
-    "✅ Número cadastrado: " + OWNER + "\n" +
-    "✅ SUZY BOT 27.1 reconhece você como dono.\n" +
-    "✅ Cadastro salvo no banco de dados."
+    console.log("🔎 IDENTIFICAÇÃO DO DONO:", {
+  remoteJid: msg.key.remoteJid,
+  remoteJidAlt: msg.key.remoteJidAlt,
+  participant: msg.key.participant,
+  participantAlt: msg.key.participantAlt,
+  senderPn: msg.key.senderPn,
+  senderLid: msg.key.senderLid,
+  senderIds,
+  owner
+});
   );
   continue;
           }
