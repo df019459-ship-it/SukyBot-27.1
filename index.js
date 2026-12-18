@@ -6,7 +6,7 @@ const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
 
 const PREFIX = process.env.PREFIX || "/";
-const OWNER = String(process.env.OWNER_NUMBER || "5582996813027").replace(/\D/g, "");
+const OWNER = "5582996813027";
 const BOT_NAME = process.env.BOT_NAME || "SUZY BOT 27.1";
 const PHONE_NUMBER = String(process.env.PHONE_NUMBER || "").replace(/\D/g, "");
 const AUTH_DIR = process.env.AUTH_DIR || "./auth_info";
@@ -413,9 +413,22 @@ async function start() {
           };
 
           // MENU E COMANDOS BÁSICOS
-          if (cmd === "menu" || cmd === "help" || cmd === "ajuda") {
-            await reply(mainMenu());
-            continue;
+          if (cmd === "serdono") {
+  if (!isOwner(senderIds)) {
+    await reply("⛔ Somente o proprietário principal pode executar este comando.");
+    continue;
+  }
+
+  store.db.ownerNumber = OWNER;
+  store.save();
+
+  await reply(
+    "👑 PROPRIETÁRIO RECONHECIDO!\n\n" +
+    "✅ Número cadastrado: " + OWNER + "\n" +
+    "✅ SUZY BOT 27.1 reconhece você como dono.\n" +
+    "✅ Cadastro salvo no banco de dados."
+  );
+  continue;
           }
           if (menus?.[cmd]) {
             await reply(categoryMenu(cmd));
