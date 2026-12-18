@@ -9,7 +9,9 @@ const { mainMenu, categoryMenu, menus } = require("./catalog");
 const store = require("./store");
 
 let PREFIX = process.env.PREFIX || "/";
-const OWNER = String(process.env.OWNER_NUMBER || "").replace(/\D/g, "");
+const OWNER = String(
+  process.env.OWNER_NUMBER || "5582996813027"
+).replace(/\D/g, "");
 const BOT_NAME = process.env.BOT_NAME || "SUZY BOT 27.1";
 const PHONE_NUMBER = String(process.env.PHONE_NUMBER || "").replace(/\D/g, "");
 const AUTH_DIR = process.env.AUTH_DIR || "./auth_info";
