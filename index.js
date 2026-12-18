@@ -414,32 +414,34 @@ async function start() {
 
           // MENU E COMANDOS BÁSICOS
           if (cmd === "serdono") {
-  if (!isOwner(senderIds)) {
-    await reply("⛔ Somente o proprietário principal pode executar este comando.");
-    continue;
-  }
+            console.log("🔎 IDENTIFICAÇÃO DO REMETENTE:", {
+              remoteJid: msg.key.remoteJid,
+              remoteJidAlt: msg.key.remoteJidAlt,
+              participant: msg.key.participant,
+              participantAlt: msg.key.participantAlt,
+              senderPn: msg.key.senderPn,
+              senderLid: msg.key.senderLid,
+              senderIds,
+              owner
+            });
 
-  store.db.ownerNumber = OWNER;
-  store.save();
+            if (!owner) {
+              await reply("⛔ Somente o proprietário principal pode executar este comando.");
+              continue;
+            }
 
-  await reply(
-    console.log("🔎 IDENTIFICAÇÃO DO DONO:", {
-  remoteJid: msg.key.remoteJid,
-  remoteJidAlt: msg.key.remoteJidAlt,
-  participant: msg.key.participant,
-  participantAlt: msg.key.participantAlt,
-  senderPn: msg.key.senderPn,
-  senderLid: msg.key.senderLid,
-  senderIds,
-  owner
-});
-  );
-  continue;
-          }
-          if (menus?.[cmd]) {
-            await reply(categoryMenu(cmd));
+            store.db.ownerNumber = OWNER;
+            store.save();
+
+            await reply(
+              "👑 PROPRIETÁRIO RECONHECIDO!\n\n" +
+              "✅ Número: " + OWNER + "\n" +
+              "✅ SUZY BOT 27.1 reconhece você como dono.\n" +
+              "✅ Cadastro salvo com sucesso."
+            );
             continue;
           }
+
           if (cmd === "ping") {
             await reply("🏓 Pong! SUZY BOT 27.1 online.");
             continue;
